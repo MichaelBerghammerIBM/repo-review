@@ -2,10 +2,17 @@ import { Sandbox } from "@vercel/sandbox"
 
 const INTERESTING_PATHS = ["repo/package.json", "repo/src/index.ts", "repo/src/app.ts", "repo/lib/auth.ts"]
 
+export type TestResult = {
+  exitCode: number
+  stdout: string
+  stderr: string
+}
+
 export type LifecycleResult = {
   sandboxName: string
   cloneExitCode: number
   files: Array<{ path: string; content: string }>
+  testResult: TestResult
 }
 
 export async function runSandboxLifecycle(repoUrl: string): Promise<LifecycleResult> {
@@ -22,7 +29,6 @@ export async function runSandboxLifecycle(repoUrl: string): Promise<LifecycleRes
     }
 
     const files: Array<{ path: string; content: string }> = []
-
     for (const fullPath of INTERESTING_PATHS) {
       const content = await sandbox.readFileToBuffer({ path: fullPath })
       if (content) {
@@ -33,10 +39,21 @@ export async function runSandboxLifecycle(repoUrl: string): Promise<LifecycleRes
       }
     }
 
+    const install = await sandbox.runCommand({ cmd: "pnpm", args: ["install"], cwd: "repo" })
+    if (install.exitCode !== 0) {
+      throw new Error(`Install failed: ${await install.stderr()}`)
+    }
+    const test = await sandbox.runCommand({ cmd: "pnpm", args: ["test"], cwd: "repo" })
+
     return {
       sandboxName: sandbox.name,
       cloneExitCode: clone.exitCode,
       files,
+      testResult: {
+        exitCode: test.exitCode,
+        stdout: await test.stdout(),
+        stderr: await test.stderr(),
+      },
     }
   } finally {
     await sandbox.stop()
